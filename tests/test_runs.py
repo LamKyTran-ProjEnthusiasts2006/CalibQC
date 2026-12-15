@@ -133,3 +133,45 @@ def test_status_command_shows_progress(tmp_path, capsys):
     assert "xong" in lines["base_seed2"]
     assert "đang dở" in lines["base_seed0"] and "2/" in lines["base_seed0"]
     assert "chưa chạy" in lines["base_seed1"]
+
+
+def test_second_dataset_reuses_lambda_and_skips_pilots():
+    """Magnetic Tile dùng lại lambda_max đã chọn trên KolektorSDD2, không chạy lượt thử lambda."""
+    from scripts.runs import list_runs
+    waiting = list_runs(CFG, dataset="mt")
+    assert not any("lam" in r.name for r in waiting)
+    assert sum(r.ready for r in waiting) == 5            # chỉ Baseline sẵn sàng
+    ready = list_runs({**CFG, "lambda_max": 0.1}, dataset="mt")
+    assert sorted(r.name for r in ready if r.method == "edl") == [f"edl_lam0.1_seed{s}" for s in range(5)]
+
+
+def test_dataset_is_passed_to_train_script(tmp_path, fake_train):
+    train_member("B", CFG, tmp_path / "l", tmp_path / "s", data="D", train_cmd=fake_train, dataset="mt")
+    args = json.loads((tmp_path / "l" / "base_seed2" / "args.json").read_text())
+    assert args[args.index("--dataset") + 1] == "mt"
+
+
+def test_status_shows_best_scores_to_choose_lambda(tmp_path, capsys):
+    """Chọn lambda_max bằng cách nhìn AUPRC Val tốt nhất của hai lượt thử EDL seed 0."""
+    for name, auprc in (("edl_lam0.1_seed0", 0.61), ("edl_lam1.0_seed0", 0.42)):
+        _make_run(tmp_path / "shared" / name, 3, done=True)
+        (tmp_path / "shared" / name / "done.json").write_text(
+            json.dumps({"best_epoch": 2, "best_val_auprc": auprc, "best_val_image_ap": 0.9}))
+    main(["status", "--runs-dir", str(tmp_path / "l"), "--shared-dir", str(tmp_path / "shared")])
+    out = capsys.readouterr().out
+    lines = {l.split()[0]: l for l in out.splitlines() if l.startswith(("base", "edl"))}
+    assert "0.610" in lines["edl_lam0.1_seed0"] and "0.420" in lines["edl_lam1.0_seed0"]
+    assert "AUPRC" in out
+
+
+def test_status_shows_best_scores_to_choose_lambda(tmp_path, capsys):
+    """Chọn lambda_max bằng cách so AUPRC Val tốt nhất của hai lượt thử EDL seed 0."""
+    for name, auprc in (("edl_lam0.1_seed0", 0.61), ("edl_lam1.0_seed0", 0.42)):
+        _make_run(tmp_path / "shared" / name, 3, done=True)
+        (tmp_path / "shared" / name / "done.json").write_text(
+            json.dumps({"best_epoch": 2, "best_val_auprc": auprc, "best_val_image_ap": 0.9}))
+    main(["status", "--runs-dir", str(tmp_path / "l"), "--shared-dir", str(tmp_path / "shared")])
+    out = capsys.readouterr().out
+    line = next(l for l in out.splitlines() if l.startswith("edl_lam0.1_seed0"))
+    assert "0.610" in line and "0.900" in line
+    assert "lambda_max" in out and "0.1" in out.split("lambda_max")[-1]

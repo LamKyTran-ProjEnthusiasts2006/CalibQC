@@ -198,12 +198,16 @@ def pixel_histogram(probs, targets, mask, n_bins: int = 10_000) -> torch.Tensor:
     return torch.bincount(label * n_bins + bins, minlength=2 * n_bins).reshape(2, n_bins)
 
 
-def metrics_from_histogram(hist, ece_bins: int = 15) -> dict:
-    """Tính pixel-AUPRC, ECE, NLL, Brier từ histogram, coi mọi p trong ô bằng p ở giữa ô."""
+def metrics_from_histogram(hist, ece_bins: int = 15, temperature: float = 1.0) -> dict:
+    """Tính pixel-AUPRC, ECE, NLL, Brier từ histogram, coi mọi p trong ô bằng p ở giữa ô.
+
+    Với Baseline, logit của p chính là z1 - z0, nên Temperature Scaling chỉ là chia tâm ô cho T.
+    Histogram phải lấy từ softmax với T = 1.
+    """
     hist = hist.cpu().numpy().astype(float)
     neg, pos = hist
     n_bins, total = hist.shape[1], hist.sum()
-    logit = (np.arange(n_bins) + 0.5) / n_bins * 2 * LOGIT_MAX - LOGIT_MAX
+    logit = ((np.arange(n_bins) + 0.5) / n_bins * 2 * LOGIT_MAX - LOGIT_MAX) / temperature
     p = 1 / (1 + np.exp(-logit))
     q = 1 / (1 + np.exp(logit))  # 1 - p, tính riêng để không mất chính xác khi p sát 1
 

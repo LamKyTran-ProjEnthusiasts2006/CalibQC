@@ -1,0 +1,72 @@
+{
+ "source": "https://github.com/abin24/Magnetic-tile-defect-datasets.",
+ "source_commit": "cc4eb530b57b9cb7225bf76023873043ffd50655",
+ "counts": {
+  "train": {
+   "defect": 311,
+   "clean": 762
+  },
+  "test": {
+   "defect": 77,
+   "clean": 190
+  }
+ },
+ "per_type": {
+  "MT_Blowhole": {
+   "train": 74,
+   "val": 18,
+   "test": 23
+  },
+  "MT_Break": {
+   "train": 54,
+   "val": 14,
+   "test": 17
+  },
+  "MT_Crack": {
+   "train": 37,
+   "val": 9,
+   "test": 11
+  },
+  "MT_Fray": {
+   "train": 21,
+   "val": 5,
+   "test": 6
+  },
+  "MT_Free": {
+   "train": 610,
+   "val": 152,
+   "test": 190
+  },
+  "MT_Uneven": {
+   "train": 63,
+   "val": 16,
+   "test": 20
+  }
+ },
+ "ignored_files": [
+  "MT_Uneven/Imgs/exp3_num_45042.jpg",
+  "MT_Uneven/Imgs/exp4_num_124690.jpg",
+  "MT_Uneven/Imgs/exp4_num_352527.jpg",
+  "MT_Uneven/Imgs/exp4_num_45057.jpg"
+ ],
+ "ignored_reason": "ảnh thuộc nhóm lỗi nhưng mask trống hoàn toàn (thiếu nhãn)",
+ "duplicates": [],
+ "max_size_hw": [
+  403,
+  632
+ ],
+ "pad_size_hw": [
+  416,
+  640
+ ],
+ "mask_threshold": 127,
+ "K": 147,
+ "defect_area_percentiles": {
+  "0": 1.0,
+  "10": 99.6,
+  "25": 147.0,
+  "50": 469.0,
+  "75": 10994.0,
+  "100": 71654.0
+ }
+}

@@ -163,3 +163,147 @@ def test_missing_images_are_reported_at_creation(root, tmp_path):
     split.write_text(json.dumps({"train": ["1", "404"], "val": []}))
     with pytest.raises(FileNotFoundError, match="404"):
         make_dataset(root, "train", split_file=split)
+
+
+# ======================================================================
+# shifts.py
+# ======================================================================
+
+from src.shifts import CONDITIONS, SHIFT_PARAMS, apply_shift, make_shift  # noqa: E402
+
+
+def _gray(value=100, h=200, w=120):
+    return np.full((h, w, 3), value, np.uint8)
+
+
+def test_there_are_13_conditions_clean_first():
+    assert len(CONDITIONS) == 13 and CONDITIONS[0] == ("clean", 0)
+    assert {t for t, _ in CONDITIONS[1:]} == set(SHIFT_PARAMS)
+    assert make_shift("clean", 0) is None
+
+
+@pytest.mark.parametrize("shift_type", list(SHIFT_PARAMS))
+def test_same_id_type_and_severity_give_identical_images(shift_type):
+    img = np.random.default_rng(0).integers(30, 90, (200, 120, 3), dtype=np.uint8)
+    a, b = apply_shift(img, "10001", shift_type, 3), apply_shift(img, "10001", shift_type, 3)
+    assert a.dtype == np.uint8 and a.shape == img.shape
+    assert np.array_equal(a, b)
+    assert not np.array_equal(a, img)
+
+
+def test_noise_differs_between_images_and_has_the_requested_strength():
+    img = _gray(128, 400, 200)
+    a, b = apply_shift(img, "1", "gaussian_noise", 2), apply_shift(img, "2", "gaussian_noise", 2)
+    assert not np.array_equal(a, b)
+    assert a.astype(float).std() == pytest.approx(SHIFT_PARAMS["gaussian_noise"][1], rel=0.05)
+    assert a.astype(float).mean() == pytest.approx(128, abs=1)
+
+
+def test_noise_is_independent_per_channel():
+    """KolektorSDD2 là ảnh màu; nhiễu cảm biến khác nhau ở từng kênh."""
+    color = _gray(128, 400, 200)
+    color[..., 2] = 131                                  # ba kênh lệch nhau như ảnh KolektorSDD2
+    out = apply_shift(color, "1", "gaussian_noise", 3).astype(float)
+    assert not np.array_equal(out[..., 0], out[..., 1])
+    for c in range(3):
+        assert out[..., c].std() == pytest.approx(SHIFT_PARAMS["gaussian_noise"][2], rel=0.05)
+
+
+def test_low_contrast_scales_spread_and_shifts_brightness():
+    img = np.random.default_rng(1).integers(60, 140, (300, 200, 3), dtype=np.uint8)
+    factor, offset = SHIFT_PARAMS["low_contrast"][0]
+    out = apply_shift(img, "1", "low_contrast", 1).astype(float)
+    assert out.std() == pytest.approx(img.astype(float).std() * factor, rel=0.02)
+    assert out.mean() == pytest.approx(img.astype(float).mean() + offset, abs=0.6)
+
+
+def test_motion_blur_keeps_brightness_and_removes_detail():
+    img = np.zeros((200, 120, 3), np.uint8)
+    img[::4] = 200                                   # sọc ngang dày đặc
+    out = apply_shift(img, "1", "motion_blur", 3).astype(float)
+    assert out.mean() == pytest.approx(img.astype(float).mean(), rel=0.05)
+    assert out.std() < img.astype(float).std() * 0.9
+    assert apply_shift(_gray(77), "1", "motion_blur", 3).max() == 77  # ảnh đều thì không đổi
+
+
+def test_glare_adds_a_bright_spot_and_leaves_far_pixels_alone():
+    img = _gray(40, 600, 220)
+    out = apply_shift(img, "1", "specular_glare", 1).astype(int) - 40
+    assert out.max() == pytest.approx(SHIFT_PARAMS["specular_glare"][0], abs=2)
+    peak = np.unravel_index(out[..., 0].argmax(), out.shape[:2])
+    far = (peak[0] + 300) % 600
+    assert out[far, peak[1], 0] == 0
+
+
+@pytest.mark.parametrize("shift_type", ["gaussian_noise", "motion_blur", "specular_glare"])
+def test_higher_severity_changes_the_image_more(shift_type):
+    img = np.random.default_rng(2).integers(30, 90, (300, 200, 3), dtype=np.uint8)
+    change = [np.abs(apply_shift(img, "5", shift_type, s).astype(int) - img).mean() for s in (1, 2, 3)]
+    assert change[0] < change[1] < change[2]
+
+
+def test_values_are_clipped_to_0_255():
+    assert apply_shift(_gray(250), "1", "specular_glare", 3).max() == 255
+    assert apply_shift(_gray(5), "1", "low_contrast", 3).min() == 0
+
+
+def test_custom_parameters_override_defaults():
+    params = {**SHIFT_PARAMS, "gaussian_noise": [0, 0, 0]}
+    assert np.array_equal(apply_shift(_gray(100), "1", "gaussian_noise", 2, params), _gray(100))
+
+
+def test_make_shift_plugs_into_the_dataset(root):
+    ds = KolektorDataset(root / "train", ["2"], shift=make_shift("low_contrast", 3))
+    raw = _denormalize(ds[0][0])
+    factor, offset = SHIFT_PARAMS["low_contrast"][2]
+    assert raw[:, ds[0][2].bool()].mean().item() * 255 == pytest.approx(50 + offset, abs=1)
+
+
+def test_encode_matches_dataset_item(root):
+    """Sản phẩm mã hoá ảnh bằng `encode`; phải ra đúng tensor mà mô hình đã thấy lúc chấm."""
+    from src.dataset import encode, read_pair
+    ds = KolektorDataset(root / "train", ["1"])
+    x, y, valid, _ = ds[0]
+    img, mask = read_pair(*ds.pairs["1"])
+    x2, y2, valid2 = encode(img, mask)
+    assert torch.equal(x, x2) and torch.equal(y, y2) and torch.equal(valid, valid2)
+    x3, y3, _ = encode(img)                              # không có mask: y toàn 0
+    assert torch.equal(x, x3) and y3.sum() == 0
+
+
+def test_load_returns_the_shifted_raw_image(root):
+    ds = KolektorDataset(root / "train", ["2"], shift=lambda img, i: img // 2)
+    img, mask, img_id = ds.load(0)
+    assert img.shape == (H, W, 3) and img.max() == 25 and img_id == "2" and mask.sum() == 0
+
+
+def test_preview_shifts_writes_a_grid(root, tmp_path, monkeypatch):
+    from scripts import preview_shifts
+    split = tmp_path / "split.json"
+    split.write_text(json.dumps({"train": ["2"], "val": ["1", "2"]}))
+    out = tmp_path / "grid.png"
+    assert preview_shifts.main(["--data", str(root), "--split-file", str(split), "--out", str(out), "--n", "2"]) == 0
+    grid = Image.open(out)
+    assert grid.width > 13 * W and grid.height > 2 * H     # 13 cột điều kiện, 2 hàng ảnh
+
+
+def test_shift_can_be_sent_to_dataloader_workers():
+    """DataLoader nhiều worker trên Windows (và Python 3.14+ trên Linux) phải pickle hàm shift."""
+    import pickle
+    shift = pickle.loads(pickle.dumps(make_shift("low_contrast", 2)))
+    img = _gray(100)
+    assert np.array_equal(shift(img, "1"), apply_shift(img, "1", "low_contrast", 2))
+
+
+def test_gray_images_get_gray_noise():
+    """Magnetic Tile là ảnh xám: nhiễu phải giống nhau trên ba kênh, nếu không ảnh thành ảnh màu."""
+    out = apply_shift(_gray(128), "1", "gaussian_noise", 3)
+    assert np.array_equal(out[..., 0], out[..., 1]) and np.array_equal(out[..., 0], out[..., 2])
+
+
+def test_pad_size_can_be_chosen_per_dataset(root):
+    ds = KolektorDataset(root / "train", ["1"], pad_size=(640, 416))
+    x, y, valid, _ = ds[0]
+    assert x.shape == (3, 640, 416) and valid.sum() == H * W
+    from src.dataset import encode, read_pair
+    assert encode(*read_pair(*ds.pairs["1"]), pad_size=(640, 416))[0].shape == (3, 640, 416)

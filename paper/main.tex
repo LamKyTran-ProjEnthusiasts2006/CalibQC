@@ -15,7 +15,26 @@
 % Abstract: viết sau cùng, ở Ngày 9.
 
 \section{Giới thiệu}
-% TODO: bài toán kiểm định bề mặt, rủi ro bỏ sót lỗi, ba câu hỏi RQ1--RQ3.
+Trong kiểm định bề mặt tự động, camera chụp từng sản phẩm và một mô hình quyết định sản phẩm đó đạt (PASS) hay có lỗi (FAIL).
+Hai loại sai không đắt như nhau: báo nhầm một sản phẩm tốt chỉ tốn thêm một lần kiểm lại, còn cho qua một sản phẩm lỗi thì lỗi đó đi tới khách hàng.
+Một cách giảm rủi ro thường dùng là đưa một phần nhỏ sản phẩm cho người kiểm xem lại.
+Khi người kiểm chỉ xem được khoảng 10\% sản phẩm, câu hỏi là nên chọn những sản phẩm nào.
+
+Một lựa chọn tự nhiên là những sản phẩm mà mô hình kém chắc chắn nhất, đo bằng một độ bất định.
+Tuy nhiên, trong nhóm đã được cho PASS, chọn các ảnh có điểm lỗi gần ngưỡng nhất (gọi là Margin) cũng là một cách xếp hạng, và cách này tương đương với việc hạ ngưỡng quyết định.
+Do đó, độ bất định chỉ có giá trị thực tế nếu nó bắt được nhiều lỗi bị bỏ sót hơn Margin, trên cùng nhóm PASS và cùng ngân sách người kiểm.
+Câu hỏi này càng quan trọng khi điều kiện chụp thay đổi, vì ngưỡng đã chọn có thể không còn phù hợp~\cite{choi2026adapt}.
+
+Nghiên cứu này so sánh năm cách ước lượng độ bất định cho phân đoạn lỗi bề mặt trên hai bộ dữ liệu, KolektorSDD2~\cite{bozic2021mixed} và Magnetic Tile Defect% TODO: trích Huang và cộng sự sau khi mở đọc bài gốc
+: Softmax, Temperature Scaling, MC-Dropout, Deep Ensemble và Evidential Deep Learning (EDL), trên ảnh sạch và 12 điều kiện mô phỏng sự cố camera.
+Ba câu hỏi nghiên cứu là:
+\begin{itemize}
+\item \textbf{RQ1:} trên ảnh sạch, năm phương pháp khác nhau ra sao về độ chính xác phân đoạn và độ hiệu chuẩn?
+\item \textbf{RQ2:} dưới 12 điều kiện sự cố, xếp hạng các ảnh PASS theo độ bất định có để lọt ít lỗi hơn xếp hạng theo Margin không?
+\item \textbf{RQ3:} trên cùng một mô hình EDL, vacuity có cho thêm thông tin so với entropy dự đoán không?
+\end{itemize}
+Kết quả so sánh được dùng để cấu hình CalibQC, một trạm kiểm tra chạy trên máy tính cá nhân với ba quyết định PASS, FAIL và REVIEW (Mục~\ref{sec:system}).
+
 
 \section{Công trình liên quan}
 
@@ -123,14 +142,76 @@ Hai điểm cấp ảnh được so sánh:
 \end{itemize}
 Vì vậy, một độ bất định chỉ có giá trị thực tế khi bắt được nhiều ca bỏ sót hơn Margin trên cùng nhóm PASS và cùng ngân sách.
 
-\section{Thiết lập thực nghiệm}
-% TODO: KolektorSDD2, chống rò rỉ, 12 điều kiện shift, thước đo, bootstrap hai tầng.
+\section{Thiết lập thực nghiệm}\label{sec:setup}
+
+\subsection{Dữ liệu}
+KolektorSDD2~\cite{bozic2021mixed} gồm ảnh màu bề mặt sản phẩm kèm mặt nạ lỗi cấp pixel, giấy phép CC BY-NC-SA 4.0.
+Tập train gốc có 246 ảnh lỗi và 2.085 ảnh sạch; tập test có 110 ảnh lỗi và 894 ảnh sạch.
+File nén gốc có lẫn một bản sao ảnh (\texttt{10301 (copy).png}); chúng tôi chỉ đọc các file tên dạng số để bản sao không rơi vào cả Train lẫn Val.
+Tập train gốc được chia phân tầng thành Train (1.865 ảnh, 197 ảnh lỗi) và Val (466 ảnh, 49 ảnh lỗi) với một seed cố định.
+Không có cặp ảnh trùng hệt giữa các tập.
+Mọi tham số, gồm ngưỡng quyết định, nhiệt độ $T$, $\lambda_{max}$ và ngưỡng của sản phẩm, đều chọn trên Val và khoá trước khi chấm Test.
+
+Ảnh cao 597--665 và rộng 184--241 pixel, nên được đệm 0 về $672\times256$.
+Sàn $K$ của điểm QFR bằng phân vị 25 của diện tích vùng lỗi trên Train, $K=1.117$ pixel.
+
+Bộ thứ hai là Magnetic Tile Defect, gồm ảnh xám bề mặt gạch từ với năm loại lỗi và mask cấp pixel.
+% TODO: trích Huang và cộng sự sau khi mở đọc bài gốc.
+Bộ gốc có 392 ảnh lỗi và 952 ảnh sạch; chúng tôi bỏ 4 ảnh thuộc nhóm lỗi nhưng mask trống hoàn toàn, vì không coi chúng là ảnh sạch được.
+Bộ này không có tập test sẵn, nên chúng tôi chia phân tầng theo loại lỗi: Test gồm 77 ảnh lỗi và 190 ảnh sạch, phần còn lại chia thành Train và Val theo tỷ lệ 80:20.
+Ảnh cao 222--403 và rộng 103--632 pixel, được đệm về $416\times640$; mask có viền mờ được nhị phân hoá ở ngưỡng 127, và $K=147$ pixel.
+Hai bộ dữ liệu được xử lý riêng: mỗi bộ có mô hình, ngưỡng và kết quả riêng, với cùng kiến trúc, cấu hình huấn luyện và $\lambda_{max}$ (chọn trên Val của KolektorSDD2).
+Vì tỷ lệ ảnh lỗi trong hai tập test khác nhau, chúng tôi chỉ so thứ hạng các phương pháp giữa hai bộ, không so trực tiếp giá trị tỷ lệ lọt.
+
+\subsection{Mười hai điều kiện sự cố camera}
+Bốn loại sự cố, mỗi loại ba mức, được áp lên ảnh gốc trước khi đệm:
+nhiễu Gauss với độ lệch chuẩn 5, 10, 20 trên thang 0--255, độc lập theo từng kênh màu;
+mờ chuyển động theo một hướng ngẫu nhiên, dài 5, 9, 15 pixel;
+thiếu sáng, co độ tương phản quanh độ sáng trung bình với hệ số 0,8; 0,6; 0,4 và cộng thêm $-10$, $-20$, $-30$;
+chói đèn, cộng một đốm sáng Gauss bán kính 40 pixel với đỉnh 60, 120, 180.
+Với ảnh xám, nhiễu giống nhau trên ba kênh để ảnh vẫn là ảnh xám.
+Vị trí đốm chói, hướng mờ và mẫu nhiễu được cố định theo ảnh và loại sự cố, nên ba mức của cùng một ảnh chỉ khác nhau về cường độ.
+% TODO Mốc 3: thay bằng mức đã khoá nếu nhóm chỉnh trên Val.
+
+\subsection{Thước đo}
+RQ1 dùng Pixel-AUPRC, Image-AP, ECE (15 ô), ECE trong dải 15 pixel quanh vùng lỗi (ECE-Band), Brier và NLL, chỉ tính trên pixel thật của ảnh.
+ECE-Band được báo thêm vì nền chiếm gần hết ảnh, làm ECE toàn ảnh của mọi phương pháp đều nhỏ.
+
+RQ2 và RQ3 dùng tỷ lệ lỗi còn lọt: số ảnh lỗi nằm trong nhóm PASS mà không được chuyển cho người kiểm, chia cho tổng số ảnh lỗi.
+Ngân sách chính là 10\% số ảnh; 5\% và 20\% được báo ở bảng phụ.
+Hai cách xếp hạng được so trên cùng nhóm PASS, nên số báo động giả bằng nhau và khác biệt chỉ đến từ cách xếp hạng.
+Mỗi tỷ lệ lọt được báo kèm số ảnh PASS, số báo động giả và tỷ lệ báo động giả thực tế ở điều kiện đó.
+
+\subsection{Thống kê}
+Ba so sánh chính được đăng ký trước khi chấm Test: (1) QFR của entropy MC-Dropout so với Margin trên nhóm PASS của Softmax; (2) QFR của vacuity so với Margin trên nhóm PASS của EDL; (3) QFR của vacuity so với QFR của entropy trên cùng mô hình EDL.
+Thước đo là tỷ lệ lọt ở ngân sách 10\%, trung bình trên 12 điều kiện sự cố.
+Khoảng tin cậy 95\% lấy từ bootstrap hai tầng với 2.000 vòng: mỗi vòng lấy lại năm seed, rồi lấy lại ảnh lỗi và ảnh sạch riêng để giữ tỷ lệ, cùng một bộ ảnh cho mọi điều kiện.
+Giá trị $p$ hai phía được chỉnh Holm cho ba so sánh.
+Bootstrap chỉ theo ảnh bỏ qua dao động giữa các seed; với năm seed, kiểm định Wilcoxon hai phía không thể cho $p$ dưới 0,0625.
+
 
 \section{Kết quả và phân tích}
 % TODO Ngày 7--8. Chỉ điền số lấy từ CSV.
 
+\section{Hệ thống CalibQC}\label{sec:system}
+CalibQC là một trạm kiểm tra chạy trên máy tính cá nhân, không cần mạng, viết bằng Python với giao diện Gradio và nhật ký SQLite.
+Mỗi ảnh đi qua bốn bước.
+Thứ nhất, kiểm chất lượng ảnh: độ sáng trung bình, độ tương phản, phương sai Laplacian (độ nét) và tỷ lệ pixel gần trắng (chói); giá trị nằm ngoài khoảng phân vị 0,5--99,5 của tập Train thì ảnh bị gắn cờ bất thường.
+Thứ hai, mô hình tính bản đồ xác suất lỗi, bản đồ độ bất định, điểm lỗi $s$ và độ bất định cấp ảnh $u$.
+Thứ ba, quyết định: FAIL nếu $s\ge\tau$; REVIEW nếu $s<\tau$ và ($u\ge\theta$ hoặc ảnh bất thường); còn lại là PASS.
+Thứ tư, kết quả, lý do và nhãn của người kiểm được ghi vào nhật ký.
+
+Thực nghiệm chọn ảnh cho người kiểm trong cả tập 1.004 ảnh, còn trạm thật nhận từng ảnh một.
+Vì vậy sản phẩm dùng ngưỡng cố định $\theta$, chọn trên Val sạch sao cho khoảng 10\% số ảnh vào REVIEW.
+Khi điều kiện chụp thay đổi, tỷ lệ REVIEW thực tế có thể lệch khỏi 10\%; chúng tôi đo độ lệch này trên Test.
+
+Phương pháp mà sản phẩm dùng được chọn bằng một quy tắc khoá trước khi chấm Test: nếu so sánh (1) hoặc (2) cho thấy độ bất định để lọt ít lỗi hơn Margin với $p$ sau Holm dưới 0,05, sản phẩm dùng phương pháp đó; ngược lại sản phẩm dùng Softmax với Margin, chỉ cần một lượt suy luận.
+
+Giao diện có bốn màn hình: dây chuyền (chạy ảnh từ thư mục hoặc từ camera giả lập có bật sự cố), hàng chờ cho người kiểm (xếp theo độ bất định giảm dần, có bản đồ xác suất và bản đồ độ bất định), bảng theo dõi (tỷ lệ PASS, FAIL, REVIEW, mức dùng ngân sách, cảnh báo khi quá 20\% ảnh gần nhất bất thường) và cấu hình.
+% TODO Ngày 7--8: thời gian xử lý mỗi ảnh trên CPU, tỷ lệ REVIEW thực tế trên Test, ảnh chụp màn hình.
+
 \section{Hạn chế}
-% TODO: một bộ dữ liệu, shift mô phỏng, 110 ảnh lỗi trong Test, một ensemble.
+% TODO Ngày 8, chỉ hạn chế của hệ thống, kèm số đo: ngưỡng REVIEW θ cố định nên tỷ lệ REVIEW trôi khi camera đổi; kiểm chất lượng ảnh chỉ so với phân phối Train nên sự cố nhẹ có thể lọt; MC-Dropout 15 lượt chậm trên CPU; ảnh phải nhỏ hơn khung đệm của mô hình; chưa nối camera thật; chưa học tiếp từ nhãn người kiểm.
 
 \section{Kết luận}
 % TODO

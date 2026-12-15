@@ -192,3 +192,15 @@ def test_defect_band_mask_radius():
     assert band[0].sum().item() == 31 * 31           # ô vuông cạnh 2 * 15 + 1
     assert band[0, 32, 47] and not band[0, 32, 48]
     assert band[1].sum().item() == 0                 # ảnh sạch không có dải
+
+
+def test_histogram_metrics_with_temperature_match_direct_computation():
+    p, y, m = _random_maps()
+    T = 2.5
+    p_t = torch.sigmoid(torch.logit(p.double()) / T)
+    hist = pixel_histogram(p, y, m)
+    out = metrics_from_histogram(hist, temperature=T)
+    pv, yv = p_t[m.bool()], y[m.bool()].double()
+    nll = -(yv * pv.log() + (1 - yv) * (1 - pv).log()).mean().item()
+    assert out["nll"] == pytest.approx(nll, abs=2e-3)
+    assert out["auprc"] == pytest.approx(metrics_from_histogram(hist)["auprc"])  # T không đổi thứ hạng

@@ -34,7 +34,8 @@ from torch.utils.data import DataLoader
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))  # để import được src/ khi gọi `python scripts/train.py`
 
-from src.dataset import SPLIT_FILE, make_dataset  # noqa: E402
+from src.dataset import make_dataset  # noqa: E402
+from src.datasets import DATASETS, get_dataset  # noqa: E402
 from src.losses import baseline_loss, edl_loss  # noqa: E402
 from src.metrics import average_precision, metrics_from_histogram, pixel_histogram  # noqa: E402
 from src.model import CalibUNet  # noqa: E402
@@ -54,7 +55,7 @@ OVERFIT_STEPS = 400
 OVERFIT_DICE = 0.95
 BENCHMARK_STEPS = 20
 # Cấu hình phải giống hệt nhau thì mới được train tiếp từ last.pt.
-CONFIG_KEYS = ("method", "seed", "epochs", "batch_size", "lambda_max", "pretrained")
+CONFIG_KEYS = ("dataset", "method", "seed", "epochs", "batch_size", "lambda_max", "pretrained")
 
 
 def parse_args(argv=None):
@@ -62,7 +63,8 @@ def parse_args(argv=None):
     parser.add_argument("--method", choices=["base", "edl"], required=True)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--epochs", type=int, default=50)
-    parser.add_argument("--data", default="data/KolektorSDD2")
+    parser.add_argument("--dataset", choices=list(DATASETS), default="ksdd2")
+    parser.add_argument("--data", help="mặc định: thư mục ảnh của bộ dữ liệu")
     parser.add_argument("--out", required=True)
     parser.add_argument("--lambda-max", type=float, help="trọng số KL tối đa, bắt buộc khi train EDL")
     parser.add_argument("--batch-size", type=int, default=32)
@@ -72,6 +74,8 @@ def parse_args(argv=None):
     parser.add_argument("--overfit", type=int, metavar="N")
     parser.add_argument("--benchmark", action="store_true")
     cfg = parser.parse_args(argv)
+    cfg.spec = get_dataset(cfg.dataset)
+    cfg.data = cfg.data or str(cfg.spec.data_root)
     if cfg.method == "base":
         cfg.lambda_max = None
     elif cfg.lambda_max is None:
@@ -117,6 +121,10 @@ def predict_prob_fg(cfg, logits):
 def autocast(device):
     """fp16 trên GPU. Trên CPU thì giữ float32."""
     return torch.autocast(device.type, dtype=torch.float16, enabled=device.type == "cuda")
+
+
+def dataset_for(cfg, split, augment=False):
+    return make_dataset(cfg.data, split, augment=augment, split_file=cfg.spec.split_file, pad_size=cfg.spec.pad_size)
 
 
 def make_loader(ds, cfg, shuffle, device):
@@ -227,9 +235,8 @@ def run_training(cfg, device) -> int:
     if (out / "last.pt").exists() and not cfg.resume:
         raise SystemExit(f"{out} đã có last.pt. Thêm --resume để train tiếp, hoặc xoá thư mục để train lại.")
 
-    train_loader = make_loader(make_dataset(cfg.data, "train", augment=True, split_file=SPLIT_FILE),
-                               cfg, True, device)
-    val_loader = make_loader(make_dataset(cfg.data, "val", split_file=SPLIT_FILE), cfg, False, device)
+    train_loader = make_loader(dataset_for(cfg, "train", augment=True), cfg, True, device)
+    val_loader = make_loader(dataset_for(cfg, "val"), cfg, False, device)
     model, optimizer, scheduler, scaler = build_training(cfg, device, len(train_loader))
     parts = {"model": model, "optimizer": optimizer, "scheduler": scheduler, "scaler": scaler}
     config = {k: getattr(cfg, k) for k in CONFIG_KEYS}
@@ -281,7 +288,7 @@ def run_training(cfg, device) -> int:
 
 def run_overfit(cfg, device) -> int:
     """Học thuộc N ảnh lỗi. Không đạt nghĩa là mô hình, loss hoặc nhãn có lỗi."""
-    ds = make_dataset(cfg.data, "train", split_file=SPLIT_FILE)
+    ds = dataset_for(cfg, "train")
     items = []
     for i in range(len(ds)):
         item = ds[i]
@@ -330,7 +337,7 @@ def run_benchmark(cfg, device) -> int:
         sync()
         return n_steps * cfg.batch_size / (time.perf_counter() - start)
 
-    ds = make_dataset(cfg.data, "train", augment=True, split_file=SPLIT_FILE)
+    ds = dataset_for(cfg, "train", augment=True)
     start, n_loaded = time.perf_counter(), 0
     for i, batch in enumerate(make_loader(ds, cfg, True, device), 1):
         n_loaded += len(batch[0])

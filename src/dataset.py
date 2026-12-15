@@ -69,7 +69,7 @@ class KolektorDataset(Dataset):
     `shift` là hàm (ảnh uint8 [h, w, 3], img_id) -> ảnh uint8 cùng kích thước.
     """
 
-    def __init__(self, folder, ids, augment=False, shift=None):
+    def __init__(self, folder, ids, augment=False, shift=None, pad_size=None):
         pairs, _ = list_pairs(folder)
         missing = [i for i in ids if i not in pairs]
         if missing:
@@ -78,36 +78,50 @@ class KolektorDataset(Dataset):
         self.pairs = {i: pairs[i] for i in self.ids}
         self.augment = augment
         self.shift = shift
+        self.pad_size = pad_size  # None: dùng PAD_SIZE (KolektorSDD2)
 
     def __len__(self):
         return len(self.ids)
 
-    def __getitem__(self, index):
+    def load(self, index):
+        """Ảnh gốc đã áp shift: (ảnh uint8 [h, w, 3], mask uint8 [h, w], img_id). Chưa đệm."""
         img_id = self.ids[index]
         img, mask = read_pair(*self.pairs[img_id])
-        if img.shape[0] > PAD_SIZE[0] or img.shape[1] > PAD_SIZE[1]:
-            raise ValueError(f"Ảnh {img_id} cỡ {img.shape[:2]} lớn hơn khung {PAD_SIZE}")
+        pad = self.pad_size or PAD_SIZE
+        if img.shape[0] > pad[0] or img.shape[1] > pad[1]:
+            raise ValueError(f"Ảnh {img_id} cỡ {img.shape[:2]} lớn hơn khung {pad}")
         if self.shift is not None:
             img = self.shift(img, img_id)
+        return img, mask, img_id
 
-        x = torch.from_numpy(img).permute(2, 0, 1).float() / 255
-        # Gộp mask và valid thành hai kênh để chúng luôn nhận cùng một phép biến đổi.
-        labels = torch.stack([torch.from_numpy(mask).float(), torch.ones(mask.shape)])
-        if self.augment:
-            for axis in (-1, -2):  # lật ngang, lật dọc
-                if torch.rand(()) < 0.5:
-                    x, labels = x.flip(axis), labels.flip(axis)
-        x, labels = pad_bottom_right(x, PAD_SIZE), pad_bottom_right(labels, PAD_SIZE)
-        if self.augment:
-            angle = _uniform(MAX_ANGLE)
-            shift_yx = (_uniform(MAX_SHIFT), _uniform(MAX_SHIFT))
-            x = affine_transform(x, angle, shift_yx, "bilinear")
-            labels = affine_transform(labels, angle, shift_yx, "nearest")
+    def __getitem__(self, index):
+        img, mask, img_id = self.load(index)
+        return (*encode(img, mask, self.augment, self.pad_size), img_id)
 
-        y, valid = labels
-        x = x * valid  # bỏ phần nội suy tràn ra ngoài ảnh
-        mean, std = (torch.tensor(v).view(3, 1, 1) for v in (IMAGENET_MEAN, IMAGENET_STD))
-        return (x - mean) / std, y.long(), valid.to(torch.uint8), img_id
+
+def encode(img, mask=None, augment=False, pad_size=None):
+    """Ảnh uint8 [h, w, 3] (và mask) -> (x, y, valid) đúng như mô hình nhận. Dùng chung cho train, chấm và sản phẩm."""
+    if mask is None:
+        mask = np.zeros(img.shape[:2], np.uint8)
+    x = torch.from_numpy(img).permute(2, 0, 1).float() / 255
+    # Gộp mask và valid thành hai kênh để chúng luôn nhận cùng một phép biến đổi.
+    labels = torch.stack([torch.from_numpy(mask).float(), torch.ones(mask.shape)])
+    if augment:
+        for axis in (-1, -2):  # lật ngang, lật dọc
+            if torch.rand(()) < 0.5:
+                x, labels = x.flip(axis), labels.flip(axis)
+    pad = pad_size or PAD_SIZE
+    x, labels = pad_bottom_right(x, pad), pad_bottom_right(labels, pad)
+    if augment:
+        angle = _uniform(MAX_ANGLE)
+        shift_yx = (_uniform(MAX_SHIFT), _uniform(MAX_SHIFT))
+        x = affine_transform(x, angle, shift_yx, "bilinear")
+        labels = affine_transform(labels, angle, shift_yx, "nearest")
+
+    y, valid = labels
+    x = x * valid  # bỏ phần nội suy tràn ra ngoài ảnh
+    mean, std = (torch.tensor(v).view(3, 1, 1) for v in (IMAGENET_MEAN, IMAGENET_STD))
+    return (x - mean) / std, y.long(), valid.to(torch.uint8)
 
 
 def load_split_ids(split, split_file=SPLIT_FILE):
@@ -115,11 +129,11 @@ def load_split_ids(split, split_file=SPLIT_FILE):
     return json.loads(Path(split_file).read_text(encoding="utf-8"))[split]
 
 
-def make_dataset(root, split, augment=False, shift=None, split_file=SPLIT_FILE):
+def make_dataset(root, split, augment=False, shift=None, split_file=SPLIT_FILE, pad_size=None):
     """Tạo dataset cho "train", "val" hoặc "test". Train và Val cùng nằm trong thư mục train/."""
     root = Path(root)
     if split in ("train", "val"):
-        return KolektorDataset(root / "train", load_split_ids(split, split_file), augment, shift)
+        return KolektorDataset(root / "train", load_split_ids(split, split_file), augment, shift, pad_size)
     if split == "test":
-        return KolektorDataset(root / "test", sorted(list_pairs(root / "test")[0]), augment, shift)
+        return KolektorDataset(root / "test", sorted(list_pairs(root / "test")[0]), augment, shift, pad_size)
     raise ValueError(f"split phải là train, val hoặc test, không phải {split!r}")

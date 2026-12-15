@@ -20,6 +20,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 CONFIG = Path(__file__).resolve().parent.parent / "configs" / "runs.json"
+sys.path.insert(0, str(CONFIG.parent.parent))
+from src.datasets import get_dataset  # noqa: E402
 TRAIN_SCRIPT = Path(__file__).resolve().parent / "train.py"
 SYNC_SECONDS = 600  # 10 phút một lần: Drive chậm và có giới hạn lượt ghi
 
@@ -41,14 +43,18 @@ class Run:
         return self.method == "base" or self.lam is not None
 
 
-def list_runs(cfg) -> list[Run]:
-    """Mọi lượt train. EDL seed 0 chạy với từng lambda thử nghiệm; các seed khác chờ lambda_max."""
+def list_runs(cfg, dataset="ksdd2") -> list[Run]:
+    """Mọi lượt train. Với KolektorSDD2, EDL seed 0 chạy với từng lambda thử nghiệm; các seed khác chờ lambda_max.
+
+    Bộ thứ hai (Magnetic Tile) dùng lại lambda_max đã chọn trên KolektorSDD2, không chạy lượt thử.
+    """
     runs = []
     for owner, seeds in cfg["owners"].items():
         for seed in seeds:
             runs.append(Run(f"base_seed{seed}", "base", seed, None, owner))
-            lams = list(cfg["pilot_lambdas"]) if seed == 0 else [cfg["lambda_max"]]
-            if seed == 0 and cfg["lambda_max"] is not None and cfg["lambda_max"] not in lams:
+            pilot = seed == 0 and dataset == "ksdd2"
+            lams = list(cfg["pilot_lambdas"]) if pilot else [cfg["lambda_max"]]
+            if pilot and cfg["lambda_max"] is not None and cfg["lambda_max"] not in lams:
                 lams.append(cfg["lambda_max"])
             for lam in lams:
                 name = f"edl_seed{seed}" if lam is None else f"edl_lam{float(lam)}_seed{seed}"
@@ -102,13 +108,13 @@ def _stream(cmd) -> int:
     return process.returncode
 
 
-def train_one(run, cfg, runs_dir, shared_dir, data, train_cmd):
+def train_one(run, cfg, runs_dir, shared_dir, data, train_cmd, dataset="ksdd2"):
     local, shared = Path(runs_dir) / run.name, Path(shared_dir) / run.name
     if epochs_done(shared) > epochs_done(local):
         print(f"[{run.name}] lấy lại bản ở thư mục chung, đã xong {epochs_done(shared)} epoch")
         sync_dir(shared, local)
     cmd = [*train_cmd, "--method", run.method, "--seed", str(run.seed), "--epochs", str(cfg["epochs"]),
-           "--data", str(data), "--out", str(local), "--resume"]
+           "--dataset", dataset, "--data", str(data), "--out", str(local), "--resume"]
     if run.method == "edl":
         cmd += ["--lambda-max", str(float(run.lam))]
     print(f"[{run.name}] bắt đầu", flush=True)
@@ -136,10 +142,10 @@ def train_one(run, cfg, runs_dir, shared_dir, data, train_cmd):
         raise TrainError(f"{run.name}: train.py kết thúc nhưng không ghi done.json")
 
 
-def train_member(member, cfg, runs_dir, shared_dir, data, train_cmd=None) -> list[str]:
+def train_member(member, cfg, runs_dir, shared_dir, data, train_cmd=None, dataset="ksdd2") -> list[str]:
     """Train lần lượt các lượt của một người, bỏ qua lượt đã xong hoặc chưa sẵn sàng."""
     train_cmd = train_cmd or [sys.executable, str(TRAIN_SCRIPT)]
-    mine = [r for r in list_runs(cfg) if r.owner == member]
+    mine = [r for r in list_runs(cfg, dataset) if r.owner == member]
     if not mine:
         raise SystemExit(f"Không có lượt nào cho '{member}'. Các tên hợp lệ: {list(cfg['owners'])}")
     trained = []
@@ -149,23 +155,43 @@ def train_member(member, cfg, runs_dir, shared_dir, data, train_cmd=None) -> lis
         elif is_done(Path(shared_dir) / run.name):
             print(f"[{run.name}] đã xong")
         else:
-            train_one(run, cfg, runs_dir, shared_dir, data, train_cmd)
+            train_one(run, cfg, runs_dir, shared_dir, data, train_cmd, dataset)
             trained.append(run.name)
     return trained
 
 
-def print_status(cfg, runs_dir, shared_dir):
-    print(f"{'lượt':<22}{'người':<7}{'trạng thái':<12}epoch")
-    for run in list_runs(cfg):
+def best_scores(folders):
+    """(AUPRC, Image-AP) Val tốt nhất từ done.json, hoặc None nếu lượt chưa xong."""
+    for folder in folders:
+        done = Path(folder) / "done.json"
+        if done.exists():
+            info = json.loads(done.read_text(encoding="utf-8"))
+            return info.get("best_val_auprc"), info.get("best_val_image_ap")
+    return None
+
+
+def print_status(cfg, runs_dir, shared_dir, dataset="ksdd2"):
+    print(f"{'lượt':<22}{'người':<7}{'trạng thái':<12}{'epoch':<8}{'AUPRC Val':<11}Image-AP Val")
+    pilots = {}
+    for run in list_runs(cfg, dataset):
         folders = [Path(runs_dir) / run.name, Path(shared_dir) / run.name]
         epochs = max(epochs_done(f) for f in folders)
-        if any(is_done(f) for f in folders):
+        scores = best_scores(folders)
+        if scores:
             state = "xong"
         elif epochs:
             state = "đang dở"
         else:
             state = "chưa chạy" if run.ready else "chờ lambda"
-        print(f"{run.name:<22}{run.owner:<7}{state:<12}{epochs}/{cfg['epochs']}")
+        cols = f"{scores[0]:<11.3f}{scores[1]:.3f}" if scores and None not in scores else ""
+        progress = f"{epochs}/{cfg['epochs']}"
+        print(f"{run.name:<22}{run.owner:<7}{state:<12}{progress:<8}{cols}")
+        if run.method == "edl" and run.seed == 0 and scores and scores[0] is not None:
+            pilots[run.lam] = scores[0]
+    if cfg["lambda_max"] is None and len(pilots) >= 2:
+        best = max(pilots, key=pilots.get)
+        print(f"\nGợi ý lambda_max = {best} (AUPRC Val cao nhất trong các lượt thử EDL seed 0). "
+              f"Điền vào configs/runs.json, commit, push, rồi chạy lại ô 3.")
 
 
 def main(argv=None) -> int:
@@ -174,16 +200,18 @@ def main(argv=None) -> int:
     parser.add_argument("--runs-dir", default="runs", help="ổ của máy đang chạy")
     parser.add_argument("--shared-dir", required=True, help="thư mục cả nhóm cùng thấy")
     parser.add_argument("--member")
-    parser.add_argument("--data", default="data/KolektorSDD2")
+    parser.add_argument("--dataset", default="ksdd2", choices=["ksdd2", "mt"])
+    parser.add_argument("--data", help="mặc định: thư mục ảnh của bộ dữ liệu")
     args = parser.parse_args(argv)
     cfg = json.loads(CONFIG.read_text(encoding="utf-8"))
     if args.command == "train":
         try:
-            train_member(args.member, cfg, args.runs_dir, args.shared_dir, args.data)
+            data = args.data or str(get_dataset(args.dataset).data_root)
+            train_member(args.member, cfg, args.runs_dir, args.shared_dir, data, dataset=args.dataset)
         except TrainError as error:
             print(f"LỖI: {error}")
             return 1
-    print_status(cfg, args.runs_dir, args.shared_dir)
+    print_status(cfg, args.runs_dir, args.shared_dir, args.dataset)
     return 0
 
 

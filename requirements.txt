@@ -7,4 +7,4 @@ pillow==12.3.0
 matplotlib==3.11.2
 pandas==3.0.6
 pytest==9.2.0
-# gradio: thêm và ghim phiên bản ở Ngày 8, khi viết app.py
+gradio==6.33.1          # chỉ cần cho sản phẩm (python -m app); Colab không cần cài

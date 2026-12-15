@@ -11,7 +11,9 @@ from PIL import Image
 
 from scripts import train
 from scripts.runs import train_member
-from src import dataset
+from dataclasses import replace
+
+from src import dataset, datasets
 from src.model import CalibUNet
 
 
@@ -40,7 +42,8 @@ def data(tmp_path, monkeypatch):
     split = tmp_path / "split.json"
     split.write_text(json.dumps({"train": [str(i) for i in range(8)], "val": [str(i) for i in range(8, 12)]}))
     monkeypatch.setattr(dataset, "PAD_SIZE", (64, 32))
-    monkeypatch.setattr(train, "SPLIT_FILE", split)
+    monkeypatch.setitem(datasets.DATASETS, "ksdd2", replace(datasets.DATASETS["ksdd2"], data_root=root,
+                                                             config_dir=tmp_path, pad_size=(64, 32)))
     return root
 
 
@@ -183,9 +186,11 @@ def test_runs_script_can_drive_the_real_train_script(data, tmp_path):
     wrapper.write_text(f"""
 import sys; sys.path.insert(0, {str(Path(train.ROOT))!r})
 from pathlib import Path
+from dataclasses import replace
 from scripts import train
-from src import dataset
-dataset.PAD_SIZE = (64, 32); train.SPLIT_FILE = Path({str(train.SPLIT_FILE)!r})
+from src import dataset, datasets
+dataset.PAD_SIZE = (64, 32)
+datasets.DATASETS["ksdd2"] = replace(datasets.DATASETS["ksdd2"], config_dir=Path({str(tmp_path)!r}), pad_size=(64, 32))
 raise SystemExit(train.main(sys.argv[1:] + ["--no-pretrained", "--workers", "0", "--batch-size", "4"]))
 """, encoding="utf-8")
     cfg = {"lambda_max": 0.1, "pilot_lambdas": [0.1], "epochs": 1, "owners": {"B": [2]}}
@@ -231,3 +236,9 @@ def test_benchmark_reports_speed(data, tmp_path, monkeypatch, capsys):
     report = json.loads((tmp_path / "b" / "benchmark.json").read_text(encoding="utf-8"))
     assert all(report[k] > 0 for k in ("loader_img_s", "train_img_s", "softmax_img_s", "mc_dropout_img_s"))
     assert "ảnh/giây" in capsys.readouterr().out
+
+
+def test_dataset_flag_selects_frame_split_and_folder():
+    cfg = train.parse_args(["--method", "base", "--dataset", "mt", "--out", "x"])
+    assert cfg.spec.pad_size == (416, 640) and cfg.data.endswith("MagneticTile")
+    assert cfg.spec.split_file.parent.name == "mt"
