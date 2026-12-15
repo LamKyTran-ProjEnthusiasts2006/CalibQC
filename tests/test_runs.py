@@ -164,8 +164,12 @@ def test_status_shows_best_scores_to_choose_lambda(tmp_path, capsys):
     assert "AUPRC" in out
 
 
-def test_status_shows_best_scores_to_choose_lambda(tmp_path, capsys):
+def test_status_shows_best_scores_to_choose_lambda(tmp_path, capsys, monkeypatch):
     """Chọn lambda_max bằng cách so AUPRC Val tốt nhất của hai lượt thử EDL seed 0."""
+    from scripts import runs
+    config = tmp_path / "runs.json"
+    config.write_text(json.dumps(CFG))                    # lambda_max chưa điền, độc lập với file thật
+    monkeypatch.setattr(runs, "CONFIG", config)
     for name, auprc in (("edl_lam0.1_seed0", 0.61), ("edl_lam1.0_seed0", 0.42)):
         _make_run(tmp_path / "shared" / name, 3, done=True)
         (tmp_path / "shared" / name / "done.json").write_text(
