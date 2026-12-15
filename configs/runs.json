@@ -1,6 +1,6 @@
 {
   "epochs": 50,
-  "lambda_max": null,
+  "lambda_max": 1.0,
   "pilot_lambdas": [0.1, 1.0],
   "owners": {
     "A": [0, 1],
