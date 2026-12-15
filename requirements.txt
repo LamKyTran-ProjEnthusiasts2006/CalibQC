@@ -1,0 +1,10 @@
+# Python 3.12. Phiên bản dưới đây là bản đã chạy test trên máy local.
+# Colab/Kaggle đã cài sẵn torch bản GPU: kiểm torch.__version__ trước khi cài đè.
+torch==2.14.1
+torchvision==0.29.1
+numpy==2.5.3
+pillow==12.3.0
+matplotlib==3.11.2
+pandas==3.0.6
+pytest==9.2.0
+# gradio: thêm và ghim phiên bản ở Ngày 8, khi viết app.py

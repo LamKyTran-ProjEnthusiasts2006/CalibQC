@@ -1,0 +1,140 @@
+\documentclass[conference]{IEEEtran}
+\usepackage[T5]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[vietnamese]{babel}
+\usepackage{amsmath,amssymb,booktabs,graphicx,url}
+
+\title{Đánh giá thực nghiệm ước lượng độ bất định và dự đoán chọn lọc cho phân đoạn lỗi bề mặt công nghiệp dưới dịch chuyển phân phối}
+% TODO: điền họ tên, MSSV
+\author{\IEEEauthorblockN{Thành viên A, Thành viên B}
+\IEEEauthorblockA{Trường Đại học Công nghệ Thông tin, ĐHQG-HCM}}
+
+\begin{document}
+\maketitle
+
+% Abstract: viết sau cùng, ở Ngày 9.
+
+\section{Giới thiệu}
+% TODO: bài toán kiểm định bề mặt, rủi ro bỏ sót lỗi, ba câu hỏi RQ1--RQ3.
+
+\section{Công trình liên quan}
+
+\subsection{Phân đoạn lỗi bề mặt công nghiệp}
+Božič và cộng sự~\cite{bozic2021mixed} giới thiệu bộ dữ liệu KolektorSDD2 cùng một mạng gồm nhánh phân đoạn và nhánh phân loại, đạt average precision 95,4\% ở cấp ảnh khi dùng toàn bộ mask cấp pixel.
+Chỉ số này không phụ thuộc ngưỡng, trong khi dây chuyền kiểm định phải ra quyết định tại một ngưỡng cố định.
+Choi~\cite{choi2026adapt} cho thấy khoảng cách đó có thể rất lớn: khi điều kiện chiếu sáng đổi, ngưỡng cố định báo lỗi 86,6\% sản phẩm bình thường và chỉ bỏ sót 9,3\% lỗi.
+Vì vậy, tỷ lệ bỏ sót chỉ có nghĩa khi được báo cùng tỷ lệ báo động giả.
+
+\subsection{Ước lượng độ bất định trong phân đoạn}
+MC-Dropout lấy mẫu dropout lúc suy luận để ước lượng độ bất định của mô hình.
+Kết quả phụ thuộc vào vị trí đặt dropout: trong Bayesian SegNet~\cite{kendall2015bayesian}, đặt dropout ở các tầng giữa của encoder và decoder cho kết quả tốt hơn chỉ đặt trước lớp phân loại, và Maganti và Gowda~\cite{maganti2026decision} cũng ghi nhận cấu hình chỉ có dropout ở lớp cuối yếu hơn cấu hình nhiều tầng.
+Tuy nhiên, dropout đứng trước Batch Normalization gây lệch phương sai giữa lúc huấn luyện và lúc suy luận~\cite{li2019understanding}.
+Group Normalization không dùng thống kê tích luỹ nên tránh được hiện tượng này~\cite{cai2019effective}.
+
+Evidential Deep Learning (EDL) dự đoán tham số của phân phối Dirichlet trong một lượt suy luận và dùng vacuity làm thước đo thiếu bằng chứng.
+Golovchits và cộng sự~\cite{golovchits2026evidential} nhận thấy vacuity không cải thiện việc xếp hạng lỗi so với entropy dự đoán, và cả hai đều mất tác dụng khi nền chiếm áp đảo.
+% TODO: bổ sung tranh luận lý thuyết về EDL (Bengs, Jürgens, Shen) sau khi nhóm đọc các bài này.
+
+\subsection{Dự đoán chọn lọc và gộp độ bất định}
+Để quyết định ở cấp ảnh, bản đồ bất định phải được gộp thành một điểm.
+Guarino và cộng sự~\cite{guarino2026better} và Zenk và cộng sự~\cite{zenk2025comparative} cho thấy cách gộp ảnh hưởng rõ rệt đến khả năng phát hiện ca phân đoạn hỏng.
+Khi các lớp mất cân bằng, xếp hạng độ bất định trên toàn bộ mẫu có thể loại bỏ lớp thiểu số; Endrizzi và cộng sự~\cite{endrizzi2026when} đề xuất xếp hạng riêng trong từng nhóm dự đoán.
+Các tác giả cũng chỉ ra rằng trong nhóm được dự đoán âm tính, entropy tăng đơn điệu khi tiến gần ngưỡng quyết định.
+Theo hướng tương tự, Gaus và cộng sự~\cite{gaus2026confidence} nhận thấy khi mô hình đủ tốt, các độ đo từ softmax, MC-Dropout và ensemble cho quyết định gần như nhau, còn việc chọn ngưỡng ảnh hưởng lớn hơn nhiều.
+
+Từ các kết quả trên, nghiên cứu này dùng khoảng cách tới ngưỡng làm mốc so sánh bắt buộc, để kiểm tra độ bất định có mang lại thông tin vượt quá việc hạ ngưỡng hay không.
+
+\section{Phương pháp}
+% TODO: thêm trích dẫn gốc cho U-Net, ResNet, EDL, Deep Ensemble, Temperature Scaling, AdamW
+% sau khi nhóm đã mở đọc từng bài (quy tắc ở mục 12 của kế hoạch).
+
+\subsection{Kiến trúc}
+Hai mô hình trong nghiên cứu, Baseline và EDL, dùng chung một mạng U-Net với encoder ResNet-34 đã huấn luyện trước trên ImageNet, và chỉ khác nhau ở hàm loss.
+Ảnh được đệm về $672\times256$ thay vì co giãn, để giữ nguyên kích thước thật của vùng lỗi.
+Mọi loss, thước đo và phép gộp chỉ tính trên pixel thật của ảnh, ký hiệu là tập $\Omega$.
+
+Decoder gồm năm khối.
+Mỗi khối phóng to bản đồ đặc trưng hai lần, nối với đặc trưng cùng kích thước của encoder, rồi qua hai lớp tích chập $3\times3$, mỗi lớp kèm chuẩn hoá và ReLU.
+Khối thứ năm không có skip connection và đưa đầu ra về đúng kích thước ảnh.
+Lớp cuối cho hai logit $z=(z_0,z_1)$ ở mỗi pixel, ứng với nền và lỗi.
+Toàn mạng có 24,45 triệu tham số.
+
+Dropout theo kênh với xác suất 0,2 đặt ở ba vị trí sâu nhất: sau tầng cuối của encoder, sau khối decoder thứ nhất và thứ hai.
+Vị trí này theo nhận xét rằng dropout chỉ ở lớp cuối làm yếu MC-Dropout~\cite{kendall2015bayesian,maganti2026decision}.
+Vì dropout đứng trước Batch Normalization gây lệch phương sai~\cite{li2019understanding}, decoder dùng Group Normalization~\cite{cai2019effective}; encoder giữ Batch Normalization để dùng được trọng số đã huấn luyện trước.
+
+\subsection{Hàm loss}
+Gọi $y\in\{0,1\}$ là nhãn của pixel và $\hat p_1$ là xác suất lỗi dự đoán.
+Cả hai mô hình dùng chung số hạng Dice, tính gộp trên toàn batch với $\varepsilon=1$:
+\begin{equation}
+\mathcal{L}_{Dice} = 1-\frac{2\sum_{\Omega}\hat p_1 y+\varepsilon}{\sum_{\Omega}\hat p_1+\sum_{\Omega}y+\varepsilon}.
+\end{equation}
+Batch không có pixel lỗi nào thì bỏ số hạng này.
+
+\textbf{Baseline} dùng $\hat p=\mathrm{softmax}(z)$ và tối thiểu hoá $\mathcal{L}_{CE}+\mathcal{L}_{Dice}$, với $\mathcal{L}_{CE}$ là cross-entropy trung bình trên $\Omega$.
+
+\textbf{EDL} coi đầu ra là bằng chứng cho từng lớp.
+Với $e_c=\mathrm{softplus}(z_c)$, $\alpha_c=e_c+1$ và $S=\alpha_0+\alpha_1$, xác suất dự đoán là $\hat p_c=\alpha_c/S$.
+Loss ở mỗi pixel gồm sai số bình phương kỳ vọng dưới phân phối Dirichlet và một số hạng phạt bằng chứng sai lớp:
+\begin{align}
+\mathcal{L}_{MSE} &= \sum_{c}\left[(y_c-\hat p_c)^2+\frac{\hat p_c(1-\hat p_c)}{S+1}\right],\\
+\mathcal{L}_{KL} &= KL\big(Dir(\tilde\alpha)\,\|\,Dir(\mathbf 1)\big),\quad \tilde\alpha=y+(1-y)\odot\alpha,
+\end{align}
+trong đó $y_c$ là nhãn dạng one-hot.
+Loss tổng là $\mathcal{L}_{MSE}+\lambda_t\mathcal{L}_{KL}+\mathcal{L}_{Dice}$, với hai số hạng đầu lấy trung bình trên $\Omega$.
+Trọng số $\lambda_t=\lambda_{max}\min(1,t/10)$ tăng dần theo epoch $t$, để số hạng KL không xoá bằng chứng trước khi mô hình học được vùng lỗi.
+$\lambda_{max}$ được chọn trên tập Val.
+
+\subsection{Huấn luyện}
+Mỗi mô hình được huấn luyện với năm seed.
+Ở cùng một seed, Baseline và EDL bắt đầu từ cùng trọng số và nhận cùng một dãy batch, nên khác biệt giữa chúng đến từ hàm loss.
+% TODO Mốc 3: đối chiếu các giá trị dưới đây với cấu hình đã khoá.
+Cấu hình gồm AdamW với learning rate $3\times10^{-4}$ và weight decay $10^{-4}$, batch 32, 50 epoch, trong đó learning rate tăng tuyến tính trong 5 epoch đầu rồi giảm theo hàm cosine.
+Ảnh được xáo trộn tự nhiên, không lấy mẫu thừa ảnh lỗi, vì việc đó làm lệch xác suất dự đoán.
+Augmentation chỉ gồm lật, xoay trong khoảng $\pm5^{\circ}$ và dịch tối đa 10 pixel.
+Thay đổi ánh sáng, làm mờ và thêm nhiễu không được dùng, vì đó là các điều kiện đem ra đánh giá.
+Checkpoint được chọn theo Pixel-AUPRC trên tập Val sạch.
+
+\subsection{Năm phương pháp ước lượng độ bất định}
+Gọi $H(p)=-p\ln p-(1-p)\ln(1-p)$ là entropy của dự đoán nhị phân.
+\begin{itemize}
+\item \textbf{Softmax:} $H(\hat p_1)$ của một Baseline.
+\item \textbf{Temperature Scaling:} chia logit cho $T$ trước softmax, với $T$ chọn trên Val. Phép chia này không đổi thứ hạng entropy giữa các pixel, nên phương pháp chỉ xuất hiện trong RQ1.
+\item \textbf{MC-Dropout:} $H(\bar p_1)$, với $\bar p_1$ là xác suất trung bình của 15 lượt suy luận có dropout. Mutual information $H(\bar p_1)-\frac{1}{15}\sum_t H(\hat p_1^{(t)})$ được báo ở bảng phụ.
+\item \textbf{Deep Ensemble:} $H(\bar p_1)$, với $\bar p_1$ là trung bình của năm Baseline.
+\item \textbf{EDL:} vacuity $2/S$ và entropy $H(\hat p_1)$ từ cùng một lượt suy luận.
+\end{itemize}
+
+Vacuity và entropy của EDL không độc lập.
+Khi bằng chứng lỗi $e_1\approx0$, ta có $\hat p_1=1/S$ nên vacuity bằng $2\hat p_1$; với $\hat p_1\le 0{,}5$, hai đại lượng này xếp hạng pixel giống hệt nhau.
+Số hạng KL lại đẩy $e_1$ của pixel nền về 0, nên trên phần lớn ảnh, hai thước đo có thể chỉ khác nhau rất ít.
+
+\subsection{Từ bản đồ pixel đến quyết định}
+Điểm lỗi $s$ của ảnh là giá trị lớn nhất của $\hat p_1$ sau khi làm mượt bằng trung bình $5\times5$.
+Ảnh bị báo FAIL khi $s\ge\tau$, ngược lại là PASS.
+Ngưỡng $\tau$ đặt ở tỷ lệ báo động giả 5\% trên ảnh sạch của Val, riêng cho từng phương pháp và từng seed.
+
+Trong nhóm PASS, hệ thống chuyển cho người kiểm những ảnh có điểm bất định cao nhất, tối đa bằng ngân sách 10\% tổng số ảnh.
+Việc chuyển chỉ diễn ra trong nhóm PASS, vì ảnh đã báo FAIL không thể là ca bỏ sót.
+Hai điểm cấp ảnh được so sánh:
+\begin{itemize}
+\item \textbf{QFR có sàn}~\cite{guarino2026better}: trung bình của $\max(n_{fg},K)$ pixel bất định nhất, với $n_{fg}$ là số pixel có $\hat p_1\ge0{,}5$. Sàn $K=1.117$ pixel là phân vị 25 của diện tích lỗi trong tập Train, giúp ảnh có mask dự đoán rỗng vẫn có điểm.
+\item \textbf{Margin:} $-|s-\tau|$. Trong nhóm PASS, xếp hạng theo Margin chính là xếp hạng theo $s$, tức tương đương với việc hạ ngưỡng $\tau$.
+\end{itemize}
+Vì vậy, một độ bất định chỉ có giá trị thực tế khi bắt được nhiều ca bỏ sót hơn Margin trên cùng nhóm PASS và cùng ngân sách.
+
+\section{Thiết lập thực nghiệm}
+% TODO: KolektorSDD2, chống rò rỉ, 12 điều kiện shift, thước đo, bootstrap hai tầng.
+
+\section{Kết quả và phân tích}
+% TODO Ngày 7--8. Chỉ điền số lấy từ CSV.
+
+\section{Hạn chế}
+% TODO: một bộ dữ liệu, shift mô phỏng, 110 ảnh lỗi trong Test, một ensemble.
+
+\section{Kết luận}
+% TODO
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+\end{document}

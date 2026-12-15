@@ -1,0 +1,41 @@
+{
+ "counts": {
+  "train": {
+   "defect": 246,
+   "clean": 2085
+  },
+  "test": {
+   "defect": 110,
+   "clean": 894
+  }
+ },
+ "ignored_files": {
+  "train": [
+   "10301 (copy).png",
+   "10301_GT (copy).png"
+  ],
+  "test": []
+ },
+ "duplicates": [],
+ "max_size_hw": [
+  665,
+  241
+ ],
+ "pad_size_hw": [
+  672,
+  256
+ ],
+ "mask_values": [
+  0,
+  255
+ ],
+ "K": 1117,
+ "defect_area_percentiles": {
+  "0": 64.0,
+  "10": 531.6,
+  "25": 1117.0,
+  "50": 2558.0,
+  "75": 5271.0,
+  "100": 43011.0
+ }
+}

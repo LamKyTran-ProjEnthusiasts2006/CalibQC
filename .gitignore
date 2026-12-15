@@ -1,0 +1,19 @@
+.venv/
+__pycache__/
+.pytest_cache/
+data/
+outputs/
+*.pt
+*.zip
+# LaTeX
+paper/*.aux
+paper/*.bbl
+paper/*.blg
+paper/*.fdb_latexmk
+paper/*.fls
+paper/*.log
+paper/*.out
+paper/*.pdf
+# Tài liệu nội bộ của nhóm, không đưa lên GitHub
+HANDOFF.md
+KE_HOACH_CalibQC.md
